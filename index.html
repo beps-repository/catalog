@@ -278,32 +278,60 @@ function fixDescriptionLinks(html) {
 
 /* ================= GUIDA TAGLIE A TENDINA ================= */
 
-const SIZE_GUIDE_RE = /(guida\s+(alle\s+)?tagli|tabella\s+(delle\s+)?tagli|size\s*(guide|chart)|come\s+misurare)/i;
+const SIZE_GUIDE_RE = /(guida\s+(alle\s+|delle\s+)?(tagli|misur)|tabella\s+(delle\s+)?(tagli|misur)|size\s*(guide|chart)|come\s+misurare)/i;
+const SIZE_TABLE_RE = /\b(taglia|taglie|size)\b/i;
 
-// Trova l'inizio della guida taglie: un titolo che la nomina oppure,
-// in mancanza, la prima tabella che contiene "Taglia"/"Size".
+// Elementi che restano fuori dalla tendina (es. allegati PDF di conformità)
+function isGuideEnd(node) {
+  if (node.nodeType !== 1) return false;
+  return node.matches(".attachments") ||
+         !!node.querySelector('.attachments, a[href*=".pdf" i]') ||
+         (node.tagName === "A" && /\.pdf/i.test(node.getAttribute("href") || ""));
+}
+
+// Trova l'inizio della guida taglie: il PRIMO, in ordine di pagina, tra
+// un titolo che la nomina e una tabella che contiene "Taglia"/"Taglie"/"Size".
 function findSizeGuideStart(root) {
+  const candidates = [];
+
   const heading = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6,strong,b,p")]
     .find(el => SIZE_GUIDE_RE.test(el.textContent) && el.textContent.trim().length < 80);
   if (heading) {
-    // se è uno <strong>/<b> dentro un paragrafo, parto dal paragrafo
-    return (/^(STRONG|B)$/.test(heading.tagName) && heading.parentElement !== root)
-      ? heading.parentElement
-      : heading;
+    // se è uno <strong>/<b> dentro un paragrafo o titolo, parto dal contenitore
+    candidates.push(
+      (/^(STRONG|B)$/.test(heading.tagName) && heading.parentElement !== root)
+        ? heading.parentElement
+        : heading
+    );
   }
+
   const table = [...root.querySelectorAll("table")]
-    .find(t => /\b(taglia|taglie|size)\b/i.test(t.textContent));
-  if (!table) return null;
-  // se la tabella ha un titoletto subito prima (es. <h5>Link Jet</h5>) lo includo
-  const prev = table.previousElementSibling;
-  return prev && /^H[1-6]$/.test(prev.tagName) ? prev : table;
+    .find(t => SIZE_TABLE_RE.test(t.textContent));
+  if (table) {
+    // includo i titoletti subito prima della tabella (es. <h4>Guida misure…</h4><h5>UOMO</h5>)
+    let t = table;
+    while (t.previousElementSibling && /^H[1-6]$/.test(t.previousElementSibling.tagName)) {
+      t = t.previousElementSibling;
+    }
+    candidates.push(t);
+  }
+
+  if (!candidates.length) return null;
+  // il primo in ordine di documento
+  return candidates.sort((x, y) =>
+    x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+  )[0];
+}
+
+function isBlank(n) {
+  return n && (n.nodeName === "BR" || (n.nodeType === 3 && !n.textContent.trim()));
 }
 
 function wrapSizeGuide(root) {
   let start = findSizeGuideStart(root);
   if (!start) return;
 
-  // Risalgo finché il nodo di partenza non è il primo elemento del suo contenitore
+  // Risalgo finché il nodo di partenza è il primo elemento del suo contenitore
   // (così prendo l'intero blocco guida, non solo un pezzo)
   while (start.parentElement && start.parentElement !== root &&
          start.parentElement.firstElementChild === start) {
@@ -318,20 +346,22 @@ function wrapSizeGuide(root) {
 
   // Tolgo i <br> "di spaziatura" subito prima della guida
   let prev = start.previousSibling;
-  while (prev && (prev.nodeName === "BR" || (prev.nodeType === 3 && !prev.textContent.trim()))) {
+  while (isBlank(prev)) {
     const p = prev.previousSibling;
     prev.remove();
     prev = p;
   }
 
   parent.insertBefore(details, start);
-  // Sposto nella tendina il titolo e tutto ciò che lo segue nello stesso contenitore
+  // Sposto nella tendina il titolo e ciò che segue, fermandomi agli allegati
   let node = start;
-  while (node) {
+  while (node && !isGuideEnd(node)) {
     const next = node.nextSibling;
     body.appendChild(node);
     node = next;
   }
+  // Tolgo i <br> finali rimasti dentro la tendina
+  while (isBlank(body.lastChild)) body.lastChild.remove();
 }
 
 /* ================= URL PARAMS ================= */
