@@ -94,7 +94,73 @@ h2 {
 }
 .dot.active { background: #00a6c7; }
 
-.card-content { flex: 1; }
+.card-content {
+  flex: 1;
+  min-width: 0;            /* evita che contenuti larghi (img/tabelle) allarghino la card */
+  overflow-wrap: anywhere;
+}
+
+/* Contenuti HTML provenienti dalla descrizione Magento */
+.desc { margin: 0 0 8px; font-size: 0.95rem; }
+.desc img,
+.desc picture,
+.desc video,
+.desc iframe {
+  max-width: 100%;
+  height: auto;
+}
+.desc table {
+  border-collapse: collapse;
+  margin: 6px 0 12px;
+  max-width: 100%;
+  font-size: 0.9rem;
+}
+.desc th,
+.desc td {
+  border: 1px solid #e3e3e3;
+  padding: 4px 10px;
+  text-align: left;
+}
+.desc th { background: #f4f4f4; }
+.desc tr:nth-child(even) td { background: #fafafa; }
+.desc hr { border: 0; border-top: 1px solid #e3e3e3; margin: 12px 0; }
+.desc h4, .desc h5 { margin: 12px 0 4px; }
+
+/* Guida taglie a scomparsa */
+.size-guide {
+  margin: 12px 0;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+}
+.size-guide > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 10px 14px;
+  font-weight: bold;
+  font-size: 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.size-guide > summary::-webkit-details-marker { display: none; }
+.size-guide > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #00a6c7;
+  border-bottom: 2px solid #00a6c7;
+  transform: rotate(45deg);
+  transition: transform .2s;
+  margin-left: 12px;
+}
+.size-guide[open] > summary::after { transform: rotate(-135deg); }
+.size-guide > summary:hover { background: #f7f7f7; }
+.size-guide-body {
+  padding: 4px 14px 12px;
+  border-top: 1px solid #eee;
+}
 
 .card-content h3 {
   margin: 0 0 8px;
@@ -200,9 +266,72 @@ function fixDescriptionLinks(html) {
     }
 
     img.setAttribute("loading", "lazy");
+    // Le dimensioni fisse (es. width="1210") vengono gestite dal CSS
+    img.removeAttribute("width");
+    img.removeAttribute("height");
   });
 
+  wrapSizeGuide(wrapper);
+
   return wrapper.innerHTML;
+}
+
+/* ================= GUIDA TAGLIE A TENDINA ================= */
+
+const SIZE_GUIDE_RE = /(guida\s+(alle\s+)?tagli|tabella\s+(delle\s+)?tagli|size\s*(guide|chart)|come\s+misurare)/i;
+
+// Trova l'inizio della guida taglie: un titolo che la nomina oppure,
+// in mancanza, la prima tabella che contiene "Taglia"/"Size".
+function findSizeGuideStart(root) {
+  const heading = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6,strong,b,p")]
+    .find(el => SIZE_GUIDE_RE.test(el.textContent) && el.textContent.trim().length < 80);
+  if (heading) {
+    // se è uno <strong>/<b> dentro un paragrafo, parto dal paragrafo
+    return (/^(STRONG|B)$/.test(heading.tagName) && heading.parentElement !== root)
+      ? heading.parentElement
+      : heading;
+  }
+  const table = [...root.querySelectorAll("table")]
+    .find(t => /\b(taglia|taglie|size)\b/i.test(t.textContent));
+  if (!table) return null;
+  // se la tabella ha un titoletto subito prima (es. <h5>Link Jet</h5>) lo includo
+  const prev = table.previousElementSibling;
+  return prev && /^H[1-6]$/.test(prev.tagName) ? prev : table;
+}
+
+function wrapSizeGuide(root) {
+  let start = findSizeGuideStart(root);
+  if (!start) return;
+
+  // Risalgo finché il nodo di partenza non è il primo elemento del suo contenitore
+  // (così prendo l'intero blocco guida, non solo un pezzo)
+  while (start.parentElement && start.parentElement !== root &&
+         start.parentElement.firstElementChild === start) {
+    start = start.parentElement;
+  }
+
+  const parent = start.parentNode;
+  const details = document.createElement("details");
+  details.className = "size-guide";
+  details.innerHTML = '<summary>Guida alle taglie</summary><div class="size-guide-body"></div>';
+  const body = details.querySelector(".size-guide-body");
+
+  // Tolgo i <br> "di spaziatura" subito prima della guida
+  let prev = start.previousSibling;
+  while (prev && (prev.nodeName === "BR" || (prev.nodeType === 3 && !prev.textContent.trim()))) {
+    const p = prev.previousSibling;
+    prev.remove();
+    prev = p;
+  }
+
+  parent.insertBefore(details, start);
+  // Sposto nella tendina il titolo e tutto ciò che lo segue nello stesso contenitore
+  let node = start;
+  while (node) {
+    const next = node.nextSibling;
+    body.appendChild(node);
+    node = next;
+  }
 }
 
 /* ================= URL PARAMS ================= */
@@ -353,8 +482,8 @@ fetch(PROXY_URL)
 
         <div class="card-content">
           <h3>${p.title || ""}</h3>
-          <p>${p.short_description || ""}</p>
-          <p>${fixDescriptionLinks(p.description)}</p>
+          <div class="desc">${p.short_description || ""}</div>
+          <div class="desc">${fixDescriptionLinks(p.description)}</div>
           <p class="sku"><strong>SKU:</strong> ${p.sku || ""}</p>
         </div>
       `;
